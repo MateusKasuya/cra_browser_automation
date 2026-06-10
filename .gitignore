@@ -1,0 +1,13 @@
+# Credenciais
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Saídas da automação
+arquivos/
+logs/
+screenshots/
+discovery/
