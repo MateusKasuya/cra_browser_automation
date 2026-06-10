@@ -4,6 +4,21 @@
 
 Eliminar um processo operacional manual da empresa: o upload de arquivos no site do CRA-PR (Central de Remessa de Arquivos, `https://crapr.crabr.com.br/crapr/site/admin.php`), tela **Menu > Confirmação > Upload Confirmação**. A automação loga, envia os arquivos de um diretório local e classifica a resposta do site. Usuários finais não são técnicos (ver README).
 
+## Cenário real (alvo — registrado em 2026-06-10)
+
+O que está implementado é a versão simplificada (1 conta via `.env`, pasta única). O cenário real da operação é:
+
+- **Múltiplas contas** (vários pares login/senha), cada uma com seus próprios arquivos a enviar.
+- Fluxo por conta: **login → upload dos arquivos da conta → logout → login na próxima conta → ...**
+- O diretório de entrada será **separado em subpastas** (uma por conta); a organização exata será definida pelo usuário posteriormente.
+- **Upload é de 1 arquivo por envio**: o input `#enviarArquivo` não tem o atributo `multiple`, então a tela só aceita um arquivo por POST. "Vários arquivos" = repetir o envio — o loop sequencial já faz isso e foi **validado em 2026-06-10** (2 arquivos na mesma sessão, re-navegando entre envios, cada um com resultado/screenshot próprios).
+
+Notas de design para a evolução multi-conta:
+
+- Em vez de clicar em "Sair", criar um **browser context novo por conta** (cookies limpos = sessão nova) — mais simples e robusto. Se o site reclamar de sessão simultânea/já logada, aí sim mapear o logout explícito.
+- Credenciais múltiplas: sair do `.env` único para um arquivo de configuração local gitignored (ex.: `contas.toml`) mapeando conta → credenciais → subpasta.
+- `_coletar_arquivos` hoje **não desce em subpastas** (só arquivos no nível do `--dir`), o que já é compatível com a futura organização por subpasta.
+
 ## Decisões tomadas (2026-06-10)
 
 - **Stack**: Python 3.11 (pinado via uv) + Playwright sync API + Chromium. Projeto gerenciado com `uv`; CLI `cra-upload` definido em `pyproject.toml`.
@@ -40,7 +55,8 @@ Eliminar um processo operacional manual da empresa: o upload de arquivos no site
 
 1. **Confirmar o caso de sucesso** com um arquivo real no Padrão Febraban: observar a mensagem/classe do alerta de aceite e ajustar `_extrair_resultado()` se não for `alert-success`.
 2. **Confirmar o comportamento do limite das 14:00h** (recusa? processa no dia seguinte?) e refletir isso na operação/avisos.
-3. **Tratamento pós-upload**: mover arquivos aceitos para subpasta `enviados/` (evita reenvio acidental), possivelmente com manifest para controle de duplicados. (Hoje, por decisão, nada é feito.)
-4. **Agendamento local** (launchd no macOS) quando a operação estiver estável.
-5. **Avaliar migração para HTTP puro** (`requests`): o upload é um POST multipart simples para `admin.php?acao=...`; exigiria replicar o login (POST `login`/`senha`/`NTISPOSTBACK=1`) e a sessão de cookies. Tiraria o navegador da equação.
-6. **Nuvem** (se necessário) somente após estabilizar a operação local.
+3. **Suporte multi-conta** (ver "Cenário real" acima): subpastas por conta + arquivo de credenciais local + um browser context por conta (login → uploads da subpasta → próximo). Aguarda o usuário definir a organização das subpastas.
+4. **Tratamento pós-upload**: mover arquivos aceitos para subpasta `enviados/` (evita reenvio acidental), possivelmente com manifest para controle de duplicados. (Hoje, por decisão, nada é feito.)
+5. **Agendamento local** (launchd no macOS) quando a operação estiver estável.
+6. **Avaliar migração para HTTP puro** (`requests`): o upload é um POST multipart simples para `admin.php?acao=...`; exigiria replicar o login (POST `login`/`senha`/`NTISPOSTBACK=1`) e a sessão de cookies. Tiraria o navegador da equação. Decisão em 2026-06-10: não migrar por ora (perderia screenshots/fidelidade sem ganho prático no volume atual).
+7. **Nuvem** (se necessário) somente após estabilizar a operação local.
