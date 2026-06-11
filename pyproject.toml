@@ -14,6 +14,7 @@ dependencies = [
 
 [project.scripts]
 cra-upload = "cra_automation.main:main"
+cra-testar-retornos = "cra_automation.rotina_testes:main"
 
 [build-system]
 requires = ["uv_build>=0.11.17,<0.12.0"]

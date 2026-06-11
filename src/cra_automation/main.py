@@ -78,6 +78,7 @@ def main() -> None:
                         resultado = cra.upload_arquivo(page, arquivo)
                     except cra.CraError as exc:
                         falhas += 1
+                        cra.registrar_falha(arquivo, exc)
                         print(f"[FALHA] {arquivo.name}: {exc}", file=sys.stderr)
                         continue
                     if resultado.sucesso:

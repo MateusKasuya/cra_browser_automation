@@ -1,14 +1,23 @@
 """Interações com o site do CRA-PR: login, navegação e upload."""
 
 import datetime
+import json
 import logging
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urljoin
 
 from playwright.sync_api import Page, TimeoutError as PlaywrightTimeoutError
 
-from .config import DISCOVERY_DIR, SCREENSHOTS_DIR, URL_ADMIN, Credentials
+from .config import (
+    DISCOVERY_DIR,
+    PAGINAS_DIR,
+    RETORNOS_JSONL,
+    SCREENSHOTS_DIR,
+    URL_ADMIN,
+    Credentials,
+)
 
 logger = logging.getLogger("cra")
 
@@ -26,6 +35,40 @@ def screenshot(page: Page, name: str) -> Path:
     path = SCREENSHOTS_DIR / f"{_timestamp()}_{name}.png"
     page.screenshot(path=str(path), full_page=True)
     return path
+
+
+def _salvar_pagina(page: Page, name: str) -> Path | None:
+    """Salva o HTML da página de resposta (par do screenshot, para análise posterior)."""
+    PAGINAS_DIR.mkdir(exist_ok=True)
+    path = PAGINAS_DIR / f"{_timestamp()}_{name}.html"
+    try:
+        path.write_text(page.content(), encoding="utf-8")
+    except Exception as exc:
+        logger.warning("Não foi possível salvar o HTML da página: %s", exc)
+        return None
+    return path
+
+
+def _registrar_retorno(registro: dict) -> None:
+    """Acrescenta uma linha JSON em logs/retornos.jsonl (base do catálogo RETORNOS.md)."""
+    RETORNOS_JSONL.parent.mkdir(exist_ok=True)
+    registro = {"ts": datetime.datetime.now().isoformat(timespec="seconds"), **registro}
+    with RETORNOS_JSONL.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(registro, ensure_ascii=False, default=str) + "\n")
+
+
+def registrar_falha(arquivo: Path, erro: Exception, caso: str | None = None) -> None:
+    """Registra no retornos.jsonl um envio que nem chegou a ter resposta do site."""
+    _registrar_retorno(
+        {
+            "arquivo": arquivo.name,
+            "caso": caso,
+            "resultado": "falha",
+            "mensagem": str(erro),
+            "alertas": [],
+            "dialogos": [],
+        }
+    )
 
 
 def login(page: Page, creds: Credentials) -> None:
@@ -114,23 +157,30 @@ class ResultadoUpload:
     sucesso: bool | None
 
 
-def _extrair_resultado(page: Page) -> tuple[str | None, bool | None]:
+def _extrair_resultado(page: Page) -> tuple[str | None, bool | None, list[dict]]:
     """Coleta as mensagens do postback (alerts e modais) e classifica.
 
     Ignora o aviso fixo de horário limite, que existe em toda visita à tela.
     Recusas chegam como .alert-danger (ex.: "O nome do arquivo não está no
     Padrão Febraban!").
+
+    Além da classificação, retorna todos os alertas vistos (texto + classes
+    CSS, inclusive os ignorados) para o registro em retornos.jsonl.
     """
+    alertas = []
     textos = []
     tem_erro = tem_sucesso = False
     for el in page.locator(".alert, .modal.in .modal-body, .bootbox .modal-body").all():
         try:
             texto = " ".join(el.inner_text().split())
+            classes = el.get_attribute("class") or ""
         except Exception:
             continue
-        if not texto or "Horário limite" in texto or texto in textos:
+        if not texto:
             continue
-        classes = el.get_attribute("class") or ""
+        alertas.append({"classes": classes, "texto": texto})
+        if "Horário limite" in texto or texto in textos:
+            continue
         if "alert-danger" in classes or "alert-warning" in classes:
             tem_erro = True
         elif "alert-success" in classes:
@@ -138,26 +188,56 @@ def _extrair_resultado(page: Page) -> tuple[str | None, bool | None]:
         textos.append(texto)
 
     if not textos:
-        return None, None
+        return None, None, alertas
     sucesso = False if tem_erro else (True if tem_sucesso else None)
-    return " | ".join(textos), sucesso
+    return " | ".join(textos), sucesso, alertas
 
 
-def upload_arquivo(page: Page, arquivo: Path) -> ResultadoUpload:
+def upload_arquivo(page: Page, arquivo: Path, caso: str | None = None) -> ResultadoUpload:
     """Envia um arquivo e retorna a mensagem/classificação dada pelo site.
 
     Re-navega para a tela a cada envio para garantir o formulário limpo
     (o envio é um postback que recarrega a página).
+
+    `caso` etiqueta o envio no retornos.jsonl quando vem da rotina de testes.
     """
     navegar_para_upload_confirmacao(page)
     logger.info("Enviando %s", arquivo.name)
-    page.set_input_files("#enviarArquivo", str(arquivo))
-    with page.expect_navigation(wait_until="domcontentloaded", timeout=120_000):
-        page.click("#enviar")
 
-    msg, sucesso = _extrair_resultado(page)
-    path = screenshot(page, f"resultado_{arquivo.stem}")
+    # Registra (sem responder) os diálogos JS disparados durante o envio;
+    # quem os aceita é o handler global instalado na criação da página.
+    dialogos: list[str] = []
+
+    def _anotar_dialogo(dialog) -> None:
+        dialogos.append(f"{dialog.type}: {dialog.message}")
+
+    page.on("dialog", _anotar_dialogo)
+    inicio = time.monotonic()
+    try:
+        page.set_input_files("#enviarArquivo", str(arquivo))
+        with page.expect_navigation(wait_until="domcontentloaded", timeout=120_000):
+            page.click("#enviar")
+        msg, sucesso, alertas = _extrair_resultado(page)
+    finally:
+        page.remove_listener("dialog", _anotar_dialogo)
+
+    shot = screenshot(page, f"resultado_{arquivo.stem}")
+    pagina = _salvar_pagina(page, f"resultado_{arquivo.stem}")
     if msg is None:
-        msg = f"resposta sem mensagem identificada (conferir screenshot: {path})"
+        msg = f"resposta sem mensagem identificada (conferir screenshot: {shot})"
     logger.info("Resultado para %s (sucesso=%s): %s", arquivo.name, sucesso, msg)
+    _registrar_retorno(
+        {
+            "arquivo": arquivo.name,
+            "caso": caso,
+            "resultado": {True: "ok", False: "recusado"}.get(sucesso, "indefinido"),
+            "mensagem": msg,
+            "alertas": alertas,
+            "dialogos": dialogos,
+            "screenshot": shot,
+            "pagina": pagina,
+            "url": page.url,
+            "duracao_s": round(time.monotonic() - inicio, 1),
+        }
+    )
     return ResultadoUpload(arquivo=arquivo.name, mensagem=msg, sucesso=sucesso)

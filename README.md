@@ -14,6 +14,7 @@ Este programa envia sozinho os arquivos para o site do CRA-PR (Central de Remess
 |---|---|---|
 | `[OK]` | O site aceitou o arquivo | Nada — está enviado |
 | `[RECUSADO]` | O site recusou (ex.: nome fora do padrão Febraban) | Corrigir o arquivo e enviar de novo |
+| `[RECUSADO]` com "**já foi enviado em ...**" | O arquivo é repetido — o site já o recebeu nessa data e não envia de novo | Nada no site; apenas retire o arquivo da pasta `arquivos` |
 | `[INDEFINIDO]` | O site respondeu algo inesperado | Conferir a imagem na pasta `screenshots` |
 | `[FALHA]` | Erro de acesso (senha, internet, site fora do ar) | Ler a mensagem; se persistir, chamar o responsável técnico |
 
@@ -22,7 +23,7 @@ Este programa envia sozinho os arquivos para o site do CRA-PR (Central de Remess
 - O **nome do arquivo** precisa seguir o **Padrão Febraban** — o site recusa qualquer nome fora do padrão.
 - O site informa **horário limite de envio: 14:00h**. Programe-se para enviar antes disso.
 - Cada envio gera um **comprovante em imagem** na pasta `screenshots` e um registro na pasta `logs`.
-- Os arquivos **não saem** da pasta `arquivos` após o envio — retire-os manualmente para não reenviar por engano.
+- Os arquivos **não saem** da pasta `arquivos` após o envio — retire-os manualmente. Um reenvio por engano não causa problema (o site bloqueia com "já foi enviado"), mas aparece como `[RECUSADO]` e suja o resultado.
 
 ---
 
@@ -78,5 +79,7 @@ Este programa envia sozinho os arquivos para o site do CRA-PR (Central de Remess
 ## Para quem for dar manutenção (técnico)
 
 - Uso pelo terminal: `uv run cra-upload [--dir PASTA | --file ARQUIVO] [--headless]`
+- Todo envio grava um registro estruturado em `logs/retornos.jsonl` (mensagem, classe do alerta, screenshot, HTML da resposta). O catálogo de todas as respostas conhecidas do site está em **`RETORNOS.md`**.
+- Para mapear respostas novas do site de propósito: `uv run cra-testar-retornos --help` (casos seguros por padrão).
 - Se o site mudar de layout, rode `uv run cra-upload --discover` para capturar o HTML/screenshot da tela logada em `discovery/` e ajuste os seletores em `src/cra_automation/cra.py`.
 - Contexto completo do projeto, decisões e roadmap: veja **`CLAUDE.md`** (carregado automaticamente como contexto pelo Claude Code).

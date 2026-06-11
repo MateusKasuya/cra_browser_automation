@@ -8,6 +8,11 @@ __pycache__/
 
 # Saídas da automação
 arquivos/
+arquivos_teste/
 logs/
 screenshots/
+paginas/
 discovery/
+
+# macOS
+.DS_Store
